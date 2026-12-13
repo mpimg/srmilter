@@ -1,6 +1,6 @@
 [package]
 name = "srmilter"
-version = "7.1.1"
+version = "8.0.0"
 edition = "2024"
 authors = ["Donald Buczek <buczek@molgen.mpg.de>"]
 description = "A Rust library for building mail filter (milter) daemons that integrate with Postfix"
@@ -13,11 +13,11 @@ license = "EUPL-1.2"
 [dependencies]
 base64 = "0.23"
 clap = { version = "4.5.40", features = ["derive"] }
-mail-parser = "0.11.0"
-nix = { version = "0.31.2", features = ["signal"] }
-rand = "0.8"
-rsa = "0.9"
-sha2 = { version = "0.10", features = ["oid"] }
+mail-parser = "1.0.4"
+nix = { version = "0.32.0", features = ["signal"] }
+rand = "0.10"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+sha2 = { version = "0.11", features = ["oid"] }
 socket2 = { version = "0.6.0", features = ["all"] }
 
 [dev-dependencies]

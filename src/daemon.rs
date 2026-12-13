@@ -422,7 +422,7 @@ pub fn daemon(config: &Config, args: &DaemonArgs) -> Result<(), Box<dyn Error>> 
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
 
     fn pdu(payload: &[u8]) -> Vec<u8> {
@@ -433,40 +433,129 @@ mod test {
 
     #[test]
     fn test_process_client_emits_addheader_pdu_for_dkim() {
-        let pem = crate::dkim::tests::get_test_private_key_pem();
-        let signer = crate::DkimSigner::from_pkcs8_pem(pem, "example.com", "sel1").unwrap();
-        let config = Config::builder().dkim_signer(signer).build();
+        let config = dkim_config();
 
         let mut input = Vec::new();
         input.extend(pdu(b"O"));
-        input.extend(pdu(b"DMi\0testqueueid\0"));
-        input.extend(pdu(b"Msender@example.com\0"));
-        input.extend(pdu(b"Rrecipient@example.com\0"));
-        input.extend(pdu(b"LFrom\0sender@example.com\0"));
-        input.extend(pdu(b"N"));
-        input.extend(pdu(b"E"));
+        input.extend(message(b"testqueueid", &[], b"E"));
         input.extend(pdu(b"Q"));
 
         let mut output = Vec::new();
         process_client(&config, Cursor::new(input), &mut output, usize::MAX).unwrap();
 
-        // Walk the response PDUs looking for the SMFIR_ADDHEADER ('h') one.
-        let mut addheader_payload = None;
-        let mut rest = &output[..];
+        let values = dkim_signature_values(&output);
+        assert_eq!(values.len(), 1, "expected exactly one SMFIR_ADDHEADER PDU");
+        assert!(values[0].starts_with("v=1; a=rsa-sha256; c=relaxed/relaxed;"));
+    }
+
+    #[test]
+    fn test_process_client_truncate0_signs_every_message_on_a_connection() {
+        use base64::Engine as _;
+        use sha2::Digest as _;
+
+        let config = dkim_config();
+
+        // Three messages on one milter connection, the middle one aborted.
+        // With --truncate 0 no body is requested, so every signed message
+        // must declare l=0 and the empty body hash, not just the first one.
+        let mut input = Vec::new();
+        input.extend(pdu(b"O"));
+        input.extend(message(b"queue1", &[], b"E"));
+        input.extend(message(b"queue2", &[], b"A"));
+        input.extend(message(b"queue3", &[], b"E"));
+        input.extend(pdu(b"Q"));
+
+        let mut output = Vec::new();
+        process_client(&config, Cursor::new(input), &mut output, 0).unwrap();
+
+        let values = dkim_signature_values(&output);
+        assert_eq!(
+            values.len(),
+            2,
+            "expected one signature per accepted message"
+        );
+        let empty_bh = base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest([]));
+        for value in &values {
+            assert!(value.contains("l=0;"), "missing l=0 in {value}");
+            assert_eq!(body_hash_tag(value), empty_bh);
+        }
+    }
+
+    #[test]
+    fn test_process_client_partial_truncate_declares_signed_body_length() {
+        use base64::Engine as _;
+        use sha2::Digest as _;
+
+        let config = dkim_config();
+
+        // --truncate counts headers and body together. Allow the
+        // reconstructed header block plus 12 body bytes, so
+        // "line one\r\nli" is kept and the incomplete second line must be
+        // left out of the signature.
+        let header_len = b"From: sender@example.com\r\n\r\n".len();
+        let truncate = header_len + 12;
+
+        let mut input = Vec::new();
+        input.extend(pdu(b"O"));
+        input.extend(message(b"queue1", &[b"line one\r\nline two\r\n"], b"E"));
+        input.extend(pdu(b"Q"));
+
+        let mut output = Vec::new();
+        process_client(&config, Cursor::new(input), &mut output, truncate).unwrap();
+
+        let values = dkim_signature_values(&output);
+        assert_eq!(values.len(), 1);
+        assert!(values[0].contains("l=10;"), "missing l=10 in {}", values[0]);
+        let expected_bh =
+            base64::engine::general_purpose::STANDARD.encode(sha2::Sha256::digest(b"line one\r\n"));
+        assert_eq!(body_hash_tag(&values[0]), expected_bh);
+    }
+
+    fn dkim_config() -> Config {
+        let pem = crate::dkim::tests::get_test_private_key_pem();
+        let signer = crate::DkimSigner::from_pkcs8_pem(pem, "example.com", "sel1").unwrap();
+        Config::builder().dkim_signer(signer).build()
+    }
+
+    /// The milter commands for one message with a single `From` header and
+    /// the given body chunks, up to and including the final `E` or `A`.
+    fn message(queue_id: &[u8], body_chunks: &[&[u8]], end: &[u8]) -> Vec<u8> {
+        let mut input = Vec::new();
+        input.extend(pdu(&[b"DMi\0", queue_id, b"\0"].concat()));
+        input.extend(pdu(b"Msender@example.com\0"));
+        input.extend(pdu(b"Rrecipient@example.com\0"));
+        input.extend(pdu(b"LFrom\0sender@example.com\0"));
+        input.extend(pdu(b"N"));
+        for chunk in body_chunks {
+            input.extend(pdu(&[b"B", *chunk].concat()));
+        }
+        input.extend(pdu(end));
+        input
+    }
+
+    /// The values of all `DKIM-Signature` headers added via SMFIR_ADDHEADER
+    /// (`h`) PDUs in a daemon response, in order.
+    fn dkim_signature_values(output: &[u8]) -> Vec<String> {
+        let mut values = Vec::new();
+        let mut rest = output;
         while rest.len() >= 4 {
             let len = u32::from_be_bytes([rest[0], rest[1], rest[2], rest[3]]) as usize;
             let payload = &rest[4..4 + len];
             if payload.first() == Some(&b'h') {
-                addheader_payload = Some(payload[1..].to_vec());
+                let payload = &payload[1..];
+                assert!(payload.starts_with(b"DKIM-Signature\0"));
+                assert!(payload.ends_with(b"\0"));
+                let value = &payload[b"DKIM-Signature\0".len()..payload.len() - 1];
+                values.push(std::str::from_utf8(value).unwrap().to_string());
             }
             rest = &rest[4 + len..];
         }
+        values
+    }
 
-        let payload = addheader_payload.expect("no SMFIR_ADDHEADER PDU found in daemon response");
-        assert!(payload.starts_with(b"DKIM-Signature\0"));
-        assert!(payload.ends_with(b"\0"));
-        let value = &payload[b"DKIM-Signature\0".len()..payload.len() - 1];
-        let value = std::str::from_utf8(value).unwrap();
-        assert!(value.starts_with("v=1; a=rsa-sha256; c=relaxed/relaxed;"));
+    fn body_hash_tag(value: &str) -> &str {
+        let start = value.find("bh=").unwrap() + 3;
+        let end = value[start..].find(';').unwrap() + start;
+        &value[start..end]
     }
 }
