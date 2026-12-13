@@ -561,18 +561,18 @@ pub(crate) mod tests {
         // RFC 6376 3.4.5 Example 1/2: body " C \r\nD \t E\r\n\r\n\r\n"
         // canonicalizes (relaxed) to " C\r\nD E\r\n".
         let raw = b" C \r\nD \t E\r\n\r\n\r\n";
-        assert_eq!(canonicalize_body_relaxed(raw), b" C\r\nD E\r\n");
+        assert_eq!(canonicalize_body(raw, false), b" C\r\nD E\r\n");
     }
 
     #[test]
     fn body_adds_missing_trailing_crlf() {
-        assert_eq!(canonicalize_body_relaxed(b"Hello"), b"Hello\r\n");
+        assert_eq!(canonicalize_body(b"Hello", false), b"Hello\r\n");
     }
 
     #[test]
     fn body_of_only_blank_lines_canonicalizes_to_empty() {
-        assert_eq!(canonicalize_body_relaxed(b"\r\n"), b"");
-        assert_eq!(canonicalize_body_relaxed(b"\r\n\r\n\r\n"), b"");
+        assert_eq!(canonicalize_body(b"\r\n", false), b"");
+        assert_eq!(canonicalize_body(b"\r\n\r\n\r\n", false), b"");
     }
 
     #[test]
@@ -580,14 +580,14 @@ pub(crate) mod tests {
         // Only a trailing run of blank lines is stripped (RFC 6376 §3.4.4);
         // blank lines before the first non-blank line must survive.
         assert_eq!(
-            canonicalize_body_relaxed(b"\r\n\r\n    \t\t\t\r\nhello\r\n"),
+            canonicalize_body(b"\r\n\r\n    \t\t\t\r\nhello\r\n", false),
             b"\r\n\r\n\r\nhello\r\n"
         );
     }
 
     #[test]
     fn empty_body_canonicalizes_to_empty_string_not_crlf() {
-        let canonical = canonicalize_body_relaxed(b"");
+        let canonical = canonicalize_body(b"", false);
         assert_eq!(canonical, b"");
         let hash = Sha256::digest(canonical);
         assert_eq!(BASE64.encode(hash), EMPTY_BODY_SHA256_B64);
@@ -630,7 +630,7 @@ pub(crate) mod tests {
 
         let bh_start = value.find("bh=").unwrap() + 3;
         let bh_end = value[bh_start..].find(';').unwrap() + bh_start;
-        let expected_bh = BASE64.encode(Sha256::digest(canonicalize_body_relaxed(body)));
+        let expected_bh = BASE64.encode(Sha256::digest(canonicalize_body(body, false)));
         assert_eq!(&value[bh_start..bh_end], expected_bh);
 
         // Postfix re-emits each LF-separated piece of the header with a
@@ -679,6 +679,29 @@ pub(crate) mod tests {
         let bh_start = value.find("bh=").unwrap() + 3;
         let bh_end = value[bh_start..].find(';').unwrap() + bh_start;
         assert_eq!(&value[bh_start..bh_end], EMPTY_BODY_SHA256_B64);
+    }
+
+    #[test]
+    fn sign_with_truncated_body_declares_length_of_complete_lines() {
+        let signer = DkimSigner {
+            domain: "example.com".to_string(),
+            selector: "sel1".to_string(),
+            private_key: get_test_private_key(),
+            headers: vec!["from".to_string()],
+        };
+        let headers = vec![("From".to_string(), b"alice@example.com".to_vec())];
+        // The cut falls inside the second line, which must not be hashed
+        // or counted: a verifier hashes the first l= octets of the full
+        // canonicalized body, and those are exactly "abc\r\n".
+        let value = signer.sign(&headers, b"abc\r\ndef", true).unwrap();
+
+        assert!(value.contains("l=5;"), "missing l=5 in {value}");
+        let bh_start = value.find("bh=").unwrap() + 3;
+        let bh_end = value[bh_start..].find(';').unwrap() + bh_start;
+        assert_eq!(
+            &value[bh_start..bh_end],
+            BASE64.encode(Sha256::digest(b"abc\r\n"))
+        );
     }
 
     #[test]
@@ -746,9 +769,9 @@ pub(crate) mod tests {
         fn done(&mut self) {}
     }
 
-    fn canonicalize_body_relaxed(body: &[u8]) -> Vec<u8> {
+    fn canonicalize_body(body: &[u8], truncated: bool) -> Vec<u8> {
         let mut v: Vec<u8> = Vec::new();
-        let mut bc = BodyCanonicalizer::new(&mut v, false);
+        let mut bc = BodyCanonicalizer::new(&mut v, truncated);
         bc.write(body);
         bc.done();
         let octets_written = bc.octets_written;
@@ -783,6 +806,25 @@ pub(crate) mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn truncated_body_canonicalization_stops_at_last_complete_line() {
+        // Whatever follows the last CRLF of a truncated body is unknown;
+        // the signed prefix must not depend on where the cut happened.
+        let cases: &[(&[u8], &[u8])] = &[
+            (b"abc\r\ndef", b"abc\r\n"),   // cut mid-line
+            (b"abc\r\ndef\r", b"abc\r\n"), // cut between CR and LF
+            (b"a  b\r\nc  ", b"a b\r\n"),  // cut inside trailing whitespace
+            (b"abc\r\n\r\n", b"abc\r\n"),  // trailing blank line dropped
+            (b"abc", b""),                 // nothing complete at all
+            (b"", b""),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(canonicalize_body(input, true), *expected, "input {input:?}");
+        }
+        // Untruncated input still completes the last line.
+        assert_eq!(canonicalize_body(b"abc\r\ndef", false), b"abc\r\ndef\r\n");
     }
 
     fn get_test_keys() -> (RsaPrivateKey, RsaPublicKey) {
