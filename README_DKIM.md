@@ -130,9 +130,12 @@ With `--truncate 0` the signature declares `l=0` and covers no body bytes.
 With any other `--truncate` value, the signature covers the body up to the
 last complete line that was received and declares that length in an `l=`
 tag, as allowed by RFC 6376. Combining signing with `--truncate` is not
-recommended: it is not clear whether all verifiers handle partial body
-signatures, or how email classification at the receiving side is affected
-by them.
+recommended, because everything after that signed prefix is
+unauthenticated: the body the recipient sees is then only partly covered,
+and anything appended in transit, which includes footers added by later
+hops and by mailing lists, still verifies. As a secondary caveat, `l=`
+signatures are rare in the wild, so there is little experience with how
+verifiers and spam filters at the receiving side treat them.
 
 ## Which headers are signed
 
@@ -185,7 +188,9 @@ Do not use the `l=` body length tag to survive appended footers. It lets
 an attacker add arbitrary content below the signed prefix with the
 signature still verifying. srmilter emits `l=` only when the body was cut
 short by `--truncate`, as described above, and then declares exactly the
-bytes it hashed. Do not use `--truncate` as a way to tolerate footers.
+bytes it hashed. Do not use `--truncate` as a way to tolerate footers: it
+produces the very signature that tolerates them, leaving everything after
+the signed prefix unauthenticated.
 
 None of this affects acceptance at the large providers. The Google and
 Yahoo bulk sender requirements ask for a DKIM pass with DMARC alignment on

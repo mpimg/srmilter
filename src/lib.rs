@@ -31,8 +31,10 @@ struct MailInfoStorage {
     // after the blank-line separator. Used only for DKIM signing.
     header_end: usize,
     // Has the body been truncated by the `--truncate` feature?
-    // Used by DKIM signer. Note, that combination of DKIM signer and --truncate
-    // is questionable.
+    // Used by the DKIM signer to declare the signed body length with an
+    // `l=` tag. A partial body means everything after the signed prefix
+    // is unauthenticated; see README_DKIM.md before combining DKIM
+    // signing with --truncate.
     body_is_truncated: bool,
 }
 

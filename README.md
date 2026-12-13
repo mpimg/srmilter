@@ -90,9 +90,12 @@ Signing happens only when the classifier's verdict is `Accept` or
 is still delivered unsigned rather than blocked. When the body has been
 cut short by `--truncate`, the signature carries an `l=` tag declaring how
 many canonicalized body bytes it covers (`l=0` for `--truncate 0`).
-Combining DKIM signing with `--truncate` is not recommended: it is not
-clear whether all verifiers handle partial body signatures, or how email
-classification at the receiving side is affected by them.
+Combining DKIM signing with `--truncate` is not recommended, because
+everything after that signed prefix is unauthenticated: a DKIM pass then
+no longer means the body the recipient sees was signed, and anything
+appended in transit still verifies. As a secondary caveat, `l=` signatures
+are rare and it is unclear how verifiers and spam filters at the receiving
+side treat them.
 
 ## CLI Commands
 
