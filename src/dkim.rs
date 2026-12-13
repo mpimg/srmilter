@@ -1,7 +1,7 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use rsa::pkcs8::DecodePrivateKey;
-use rsa::{Pkcs1v15Sign, RsaPrivateKey};
+use rsa::{Pkcs1v15Sign, PrivateKey};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 use std::fmt::{self, Write};
@@ -54,7 +54,7 @@ impl std::error::Error for DkimError {}
 pub struct DkimSigner {
     domain: String,
     selector: String,
-    private_key: RsaPrivateKey,
+    private_key: PrivateKey,
     // Header field names to sign, in order, always stored lowercased:
     // DKIM matches names case-insensitively, so folding once here keeps
     // every later comparison a plain equality. Emitted verbatim as the
@@ -76,7 +76,7 @@ impl DkimSigner {
         domain: impl Into<String>,
         selector: impl Into<String>,
     ) -> Result<Self, DkimError> {
-        let private_key = RsaPrivateKey::from_pkcs8_pem(pem).map_err(DkimError::InvalidKey)?;
+        let private_key = PrivateKey::from_pkcs8_pem(pem).map_err(DkimError::InvalidKey)?;
         Ok(DkimSigner {
             domain: domain.into(),
             selector: selector.into(),
@@ -178,11 +178,7 @@ impl DkimSigner {
         let digest = Sha256::digest(&signed_data);
         let signature = self
             .private_key
-            .sign_with_rng(
-                &mut rand::thread_rng(),
-                Pkcs1v15Sign::new::<Sha256>(),
-                &digest,
-            )
+            .sign_with_rng(&mut rand::rng(), Pkcs1v15Sign::new::<Sha256>(), &digest)
             .map_err(DkimError::Signing)?;
 
         // Fold a long "b=" signature. Safe here since RFC 6376 3.7 treats
@@ -444,7 +440,7 @@ fn append_canonical_line(out: &mut Vec<u8>, line: &[u8]) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use rsa::RsaPublicKey;
+    use rsa::PublicKey;
 
     fn unfold(value: &str) -> String {
         String::from_utf8_lossy(&unfold_bytes(value.as_bytes())).into_owned()
@@ -827,14 +823,14 @@ pub(crate) mod tests {
         assert_eq!(canonicalize_body(b"abc\r\ndef", false), b"abc\r\ndef\r\n");
     }
 
-    fn get_test_keys() -> (RsaPrivateKey, RsaPublicKey) {
+    fn get_test_keys() -> (PrivateKey, PublicKey) {
         let private_key = get_test_private_key();
-        let public_key = RsaPublicKey::from(&private_key);
+        let public_key = PublicKey::from(&private_key);
         (private_key, public_key)
     }
 
-    fn get_test_private_key() -> RsaPrivateKey {
-        RsaPrivateKey::from_pkcs8_pem(get_test_private_key_pem()).unwrap()
+    fn get_test_private_key() -> PrivateKey {
+        PrivateKey::from_pkcs8_pem(get_test_private_key_pem()).unwrap()
     }
 
     pub(crate) fn get_test_private_key_pem() -> &'static str {
