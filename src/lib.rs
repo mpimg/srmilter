@@ -129,6 +129,21 @@ impl MailInfo<'_> {
             .and_then(|v| v.as_text())
             .unwrap_or("")
     }
+    /// Returns the list identifier from the `List-ID` header.
+    ///
+    /// This is the address part of the header, e.g. `list.example.org` for
+    /// `List-Id: My List <list.example.org>`. Senders that omit the angle
+    /// brackets are returned as-is, since the parser then puts the whole
+    /// value into the name part.
+    pub fn get_list_id(&self) -> &str {
+        self.msg
+            .header(HeaderName::ListId)
+            .and_then(|v| v.as_address())
+            .and_then(|v| v.as_list())
+            .and_then(|v| v.first())
+            .and_then(|v| v.address().or_else(|| v.name()))
+            .unwrap_or("")
+    }
     /// Returns the SMTP envelope sender (MAIL FROM address).
     pub fn get_sender(&self) -> &str {
         &self.storage.sender
@@ -737,6 +752,48 @@ mod tests {
                 msg: mail_parser::Message::default(),
             };
             assert_eq!(mail_info.get_only_recipient(), "");
+        }
+    }
+
+    #[test]
+    fn test_list_id_variants() {
+        let cases: &[(&[u8], &str)] = &[
+            (
+                b"List-Id: My List <list.example.org>\r\n\r\nbody\r\n",
+                "list.example.org",
+            ),
+            (
+                b"List-Id: <foo.lists.example.org>\r\n\r\nbody\r\n",
+                "foo.lists.example.org",
+            ),
+            // No angle brackets: the parser puts the value into the name.
+            (
+                b"List-Id: foo.lists.example.org\r\n\r\nbody\r\n",
+                "foo.lists.example.org",
+            ),
+            (
+                b"List-Id: My List\r\n <folded.example.org>\r\n\r\nbody\r\n",
+                "folded.example.org",
+            ),
+            (b"Subject: not a list\r\n\r\nbody\r\n", ""),
+        ];
+        for (raw, expected) in cases {
+            let storage = MailInfoStorage {
+                mail_buffer: raw.to_vec(),
+                ..Default::default()
+            };
+            let mail_info = MailInfo {
+                storage: &storage,
+                msg: MessageParser::default()
+                    .parse(&storage.mail_buffer)
+                    .unwrap(),
+            };
+            assert_eq!(
+                mail_info.get_list_id(),
+                *expected,
+                "raw: {}",
+                String::from_utf8_lossy(raw)
+            );
         }
     }
 }
