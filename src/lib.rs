@@ -65,9 +65,9 @@ impl MailInfo<'_> {
     /// Returns the email address from the `From:` header.
     pub fn get_from_address(&self) -> &str {
         self.msg
-            .header(HeaderName::From)
+            .headers()
+            .value(HeaderName::From)
             .and_then(|v| v.as_address())
-            .and_then(|v| v.as_list())
             .and_then(|v| v.first())
             .and_then(|v| v.address())
             .unwrap_or("")
@@ -75,9 +75,9 @@ impl MailInfo<'_> {
     /// Returns the display name from the `From:` header.
     pub fn get_from_name(&self) -> &str {
         self.msg
-            .header(HeaderName::From)
+            .headers()
+            .value(HeaderName::From)
             .and_then(|v| v.as_address())
-            .and_then(|v| v.as_list())
             .and_then(|v| v.first())
             .and_then(|v| v.name())
             .unwrap_or("")
@@ -85,9 +85,9 @@ impl MailInfo<'_> {
     /// Returns the email address from the `To:` header.
     pub fn get_to_address(&self) -> &str {
         self.msg
-            .header(HeaderName::To)
+            .headers()
+            .value(HeaderName::To)
             .and_then(|v| v.as_address())
-            .and_then(|v| v.as_list())
             .and_then(|v| v.first())
             .and_then(|v| v.address())
             .unwrap_or("")
@@ -95,9 +95,9 @@ impl MailInfo<'_> {
     /// Returns the display name from the `To:` header.
     pub fn get_to_name(&self) -> &str {
         self.msg
-            .header(HeaderName::To)
+            .headers()
+            .value(HeaderName::To)
             .and_then(|v| v.as_address())
-            .and_then(|v| v.as_list())
             .and_then(|v| v.first())
             .and_then(|v| v.name())
             .unwrap_or("")
@@ -105,9 +105,9 @@ impl MailInfo<'_> {
     /// Returns the email address from the `Reply-To:` header.
     pub fn get_replyto_address(&self) -> &str {
         self.msg
-            .header(HeaderName::ReplyTo)
+            .headers()
+            .value(HeaderName::ReplyTo)
             .and_then(|v| v.as_address())
-            .and_then(|v| v.as_list())
             .and_then(|v| v.first())
             .and_then(|v| v.address())
             .unwrap_or("")
@@ -115,9 +115,9 @@ impl MailInfo<'_> {
     /// Returns the display name from the `Reply-To:` header.
     pub fn get_replyto_name(&self) -> &str {
         self.msg
-            .header(HeaderName::ReplyTo)
+            .headers()
+            .value(HeaderName::ReplyTo)
             .and_then(|v| v.as_address())
-            .and_then(|v| v.as_list())
             .and_then(|v| v.first())
             .and_then(|v| v.name())
             .unwrap_or("")
@@ -125,7 +125,8 @@ impl MailInfo<'_> {
     /// Returns the `Subject:` header value.
     pub fn get_subject(&self) -> &str {
         self.msg
-            .header(HeaderName::Subject)
+            .headers()
+            .value(HeaderName::Subject)
             .and_then(|v| v.as_text())
             .unwrap_or("")
     }
@@ -137,9 +138,9 @@ impl MailInfo<'_> {
     /// value into the name part.
     pub fn get_list_id(&self) -> &str {
         self.msg
-            .header(HeaderName::ListId)
+            .headers()
+            .value(HeaderName::ListId)
             .and_then(|v| v.as_address())
-            .and_then(|v| v.as_list())
             .and_then(|v| v.first())
             .and_then(|v| v.address().or_else(|| v.name()))
             .unwrap_or("")
@@ -177,14 +178,16 @@ impl MailInfo<'_> {
     // lifetime propagates through the method chain, constraining the return type.
     pub fn get_other_header<'a>(&'a self, name: &'a str) -> &'a str {
         self.msg
-            .header(HeaderName::Other(Cow::Borrowed(name)))
+            .headers()
+            .value(HeaderName::Other(Cow::Borrowed(name)))
             .and_then(|v| v.as_text())
             .unwrap_or("")
     }
     /// Returns the parsed `X-Spam-Score` header value, or `0.0` if missing or invalid.
     pub fn get_spam_score(&self) -> f32 {
         self.msg
-            .header(HeaderName::Other(Cow::Borrowed("X-Spam-Score")))
+            .headers()
+            .value(HeaderName::Other(Cow::Borrowed("X-Spam-Score")))
             .and_then(|v| v.as_text())
             .and_then(|v| v.parse::<f32>().ok())
             .unwrap_or(0f32)
@@ -192,9 +195,9 @@ impl MailInfo<'_> {
     /// Returns the email address from the `Sender:` header.
     pub fn get_header_sender_address(&self) -> &str {
         self.msg
-            .header(HeaderName::Sender)
+            .headers()
+            .value(HeaderName::Sender)
             .and_then(|v| v.as_address())
-            .and_then(|v| v.as_list())
             .and_then(|v| v.first())
             .and_then(|v| v.address())
             .unwrap_or("")
@@ -205,10 +208,7 @@ impl MailInfo<'_> {
     /// (e.g., `.mx.example.com`). Headers are scanned until one with a matching `by` field is found.
     pub fn get_remote_name(&self, good_domain: &str) -> String {
         if let Some(r) = self.get_trusted_received_header(good_domain) {
-            r.from
-                .as_ref()
-                .map(|v| v.to_string())
-                .unwrap_or("".to_string())
+            r.from().map(|v| v.to_string()).unwrap_or("".to_string())
         } else {
             "".to_string()
         }
@@ -218,19 +218,10 @@ impl MailInfo<'_> {
     /// See [`get_remote_name`](Self::get_remote_name) for `good_domain` semantics.
     pub fn get_remote(&self, good_domain: &str) -> (String, String, String) {
         if let Some(r) = self.get_trusted_received_header(good_domain) {
-            let from_name = r
-                .from
-                .as_ref()
-                .map(|v| v.to_string())
-                .unwrap_or("".to_string());
-            let from_ip = r
-                .from_ip
-                .as_ref()
-                .map(|v| v.to_string())
-                .unwrap_or("".to_string());
+            let from_name = r.from().map(|v| v.to_string()).unwrap_or("".to_string());
+            let from_ip = r.from_ip().map(|v| v.to_string()).unwrap_or("".to_string());
             let from_iprev = r
-                .from_iprev
-                .as_ref()
+                .from_iprev()
                 .map(|v| v.to_string())
                 .unwrap_or("".to_string());
             (from_name, from_ip, from_iprev)
@@ -272,11 +263,10 @@ impl MailInfo<'_> {
     }
 
     /// Returns an iterator over all `Received:` headers in the message.
-    pub fn get_received_header_iter(&self) -> impl Iterator<Item = &mail_parser::Received<'_>> {
+    pub fn get_received_header_iter(&self) -> impl Iterator<Item = mail_parser::Received<'_>> {
         self.msg.headers().iter().filter_map(|h| {
-            if let mail_parser::HeaderValue::Received(r) = &h.value {
-                // r: &Box<Received<'_>>
-                Some(r.as_ref())
+            if let mail_parser::HeaderValue::Received(r) = h.value() {
+                Some(r)
             } else {
                 None
             }
@@ -289,9 +279,9 @@ impl MailInfo<'_> {
     pub fn get_trusted_received_header_iter(
         &self,
         good_domain: &str,
-    ) -> impl Iterator<Item = &mail_parser::Received<'_>> {
+    ) -> impl Iterator<Item = mail_parser::Received<'_>> {
         self.get_received_header_iter().skip_while(move |r| {
-            if let Some(mail_parser::Host::Name(by)) = &r.by
+            if let Some(mail_parser::Host::Name(by)) = r.by()
                 && by.ends_with(good_domain)
             {
                 false
@@ -304,19 +294,18 @@ impl MailInfo<'_> {
     pub fn get_trusted_received_header<'a>(
         &'a self,
         good_domain: &str,
-    ) -> Option<&'a mail_parser::Received<'a>> {
+    ) -> Option<mail_parser::Received<'a>> {
         self.get_trusted_received_header_iter(good_domain).next()
     }
 
     /// Returns an iterator over all IP addresses from `Received:` headers.
     pub fn received_ip_iter(&self) -> impl Iterator<Item = IpAddr> {
         self.msg
-            .header_values(HeaderName::Received)
+            .headers()
+            .all(HeaderName::Received)
             .filter_map(|h| {
-                if let mail_parser::HeaderValue::Received(r) = h
-                    && let Some(ip) = r.from_ip
-                {
-                    Some(ip)
+                if let mail_parser::HeaderValue::Received(r) = h.value() {
+                    r.from_ip()
                 } else {
                     None
                 }
@@ -326,11 +315,11 @@ impl MailInfo<'_> {
     /// Returns an iterator over IP addresses from trusted `Received:` headers only.
     pub fn foreign_ip_iter(&self, good_domain: &str) -> impl Iterator<Item = IpAddr> {
         self.get_trusted_received_header_iter(good_domain)
-            .filter_map(|r| r.from_ip)
+            .filter_map(|r| r.from_ip())
     }
 
     /// Returns an iterator over all attachments
-    pub fn attachments(&self) -> impl Iterator<Item = &MessagePart<'_>> + Sync + Send {
+    pub fn attachments(&self) -> impl Iterator<Item = MessagePart<'_>> + Sync + Send {
         self.msg.attachments()
     }
 
