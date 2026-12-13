@@ -422,7 +422,7 @@ pub fn daemon(config: &Config, args: &DaemonArgs) -> Result<(), Box<dyn Error>> 
 }
 
 #[cfg(test)]
-mod test {
+mod tests {
     use super::*;
 
     fn pdu(payload: &[u8]) -> Vec<u8> {
